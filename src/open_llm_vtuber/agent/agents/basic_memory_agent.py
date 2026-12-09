@@ -13,7 +13,10 @@ from .agent_interface import AgentInterface
 from ..output_types import SentenceOutput, DisplayText
 from ..stateless_llm.stateless_llm_interface import StatelessLLMInterface
 from ..stateless_llm.claude_llm import AsyncLLM as ClaudeAsyncLLM
-from ..stateless_llm.openai_compatible_llm import AsyncLLM as OpenAICompatibleAsyncLLM
+from ..stateless_llm.openai_compatible_llm import (
+    AsyncLLM as OpenAICompatibleAsyncLLM,
+    ToolCallsWithReasoning,
+)
 from ...chat_history_manager import get_history
 from ..transformers import (
     sentence_divider,
@@ -480,6 +483,10 @@ class BasicMemoryAgent(AgentInterface):
                                 for tc in pending_tool_calls
                             ],
                         }
+                        if isinstance(event, ToolCallsWithReasoning):
+                            assistant_message_for_api["reasoning_content"] = (
+                                event.reasoning_content
+                            )
                         break
                     elif event == "__API_NOT_SUPPORT_TOOLS__":
                         logger.warning(
