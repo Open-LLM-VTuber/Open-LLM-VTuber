@@ -14,11 +14,18 @@ from openai import (
     NOT_GIVEN,
 )
 from openai.types.chat import ChatCompletionChunk
-from openai.types.chat.chat_completion_chunk import ChoiceDeltaToolCall
 from loguru import logger
 
 from .stateless_llm_interface import StatelessLLMInterface
 from ...mcpp.types import ToolCallObject
+
+
+class ToolCallsWithReasoning(list[ToolCallObject]):
+    """Tool calls and the assistant reasoning needed for the follow-up request."""
+
+    def __init__(self, calls: list[ToolCallObject], reasoning_content: str):
+        super().__init__(calls)
+        self.reasoning_content = reasoning_content
 
 
 class AsyncLLM(StatelessLLMInterface):
@@ -62,7 +69,7 @@ class AsyncLLM(StatelessLLMInterface):
         messages: List[Dict[str, Any]],
         system: str = None,
         tools: List[Dict[str, Any]] | NotGiven = NOT_GIVEN,
-    ) -> AsyncIterator[str | List[ChoiceDeltaToolCall]]:
+    ) -> AsyncIterator[str | list[ToolCallObject]]:
         """
         Generates a chat completion using the OpenAI API asynchronously.
 
@@ -73,7 +80,7 @@ class AsyncLLM(StatelessLLMInterface):
 
         Yields:
         - str: The content of each chunk from the API response.
-        - List[ChoiceDeltaToolCall]: The tool calls detected in the response.
+        - List[ToolCallObject]: The tool calls detected in the response.
 
         Raises:
         - APIConnectionError: When the server cannot be reached
@@ -83,6 +90,7 @@ class AsyncLLM(StatelessLLMInterface):
         stream = None
         # Tool call related state variables
         accumulated_tool_calls = {}
+        reasoning_parts: list[str] = []
         in_tool_call = False
 
         try:
@@ -116,6 +124,11 @@ class AsyncLLM(StatelessLLMInterface):
                     continue
 
                 if self.support_tools:
+                    reasoning = getattr(
+                        chunk.choices[0].delta, "reasoning_content", None
+                    )
+                    if available_tools and isinstance(reasoning, str) and reasoning:
+                        reasoning_parts.append(reasoning)
                     has_tool_calls = (
                         hasattr(chunk.choices[0].delta, "tool_calls")
                         and chunk.choices[0].delta.tool_calls
@@ -178,7 +191,13 @@ class AsyncLLM(StatelessLLMInterface):
                             for tool_data in accumulated_tool_calls.values()
                         ]
 
-                        yield complete_tool_calls
+                        if reasoning_parts:
+                            yield ToolCallsWithReasoning(
+                                complete_tool_calls, "".join(reasoning_parts)
+                            )
+                            reasoning_parts.clear()
+                        else:
+                            yield complete_tool_calls
                         accumulated_tool_calls = {}  # Reset for potential future tool calls
 
                 # Process regular content chunks
